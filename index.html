@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Actividades 8vo Semestre UTM</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#ffffff">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="styles.css" rel="stylesheet">
+</head>
+<body>
+  <h2 class="mb-4">Actividades Pendientes</h2>
+
+  <button id="btnInstalar" class="btn btn-success mb-4" style="display:none;">
+    Instalar Aplicación
+  </button>
+
+  <div class="mb-3">
+    <button id="toggleView" class="btn btn-outline-primary">
+      Ver como Lista
+    </button>
+    <button id="toggleVencidas" class="btn btn-outline-danger">
+      Mostrar vencidas
+    </button>
+   <button id="verHorarios" class="btn btn-outline-success">
+      Ver horarios
+    </button>
+      <button id="verExamenes" class="btn btn-outline-warning">
+      Horarios de Examen
+    </button>
+  </div>
+
+  <div class="progress-container d-none" id="progressContainer">
+    <div class="progress" style="height: 5px;">
+      <div id="progressBar" class="progress-bar" role="progressbar" style="width: 0%"></div>
+    </div>
+    <small id="progressText">1 de X actividades</small>
+  </div>
+
+  <div class="carousel-container" id="carouselContainer">
+    <div id="actividadesCarousel" class="carousel slide" data-bs-ride="false">
+      <div class="carousel-inner" id="carousel-actividades"></div>
+      <button class="carousel-control-prev" type="button" data-bs-target="#actividadesCarousel" data-bs-slide="prev">
+        <span class="carousel-control-prev-icon" aria-hidden="true"></span>
+        <span class="visually-hidden">Anterior</span>
+      </button>
+      <button class="carousel-control-next" type="button" data-bs-target="#actividadesCarousel" data-bs-slide="next">
+        <span class="carousel-control-next-icon" aria-hidden="true"></span>
+        <span class="visually-hidden">Siguiente</span>
+      </button>
+    </div>
+  </div>
+
+  <div id="lista-actividades" class="d-none container"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("service-worker.js")
+        .then(reg => console.log("Service Worker registrado."))
+        .catch(err => console.log("Error al registrar Service Worker:", err));
+    }
+
+    
+    let deferredPrompt;
+    const btnInstalar = document.getElementById('btnInstalar');
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      btnInstalar.style.display = 'inline-block';
+
+      btnInstalar.addEventListener('click', () => {
+        deferredPrompt.prompt();
+        deferredPrompt.userChoice.then((choiceResult) => {
+          if (choiceResult.outcome === 'accepted') {
+            console.log('El usuario aceptó instalar la app');
+          } else {
+            console.log('El usuario canceló la instalación');
+          }
+          deferredPrompt = null;
+        });
+      });
+    });
+
+    
+    document.addEventListener('DOMContentLoaded', function() {
+      const sheetID = "1gpQfqJbIcWaNMjXOmqXMdj5riHjGZY_eguo1hnmGgv4";
+      const gidHorarios = "1765547223"; 
+      const gidExamenes = "1669097880";
+      const url = `https://docs.google.com/spreadsheets/d/${sheetID}/gviz/tq?tqx=out:json`;
+      
+      const elementos = {
+        carouselInner: document.getElementById('carousel-actividades'),
+        listaContainer: document.getElementById('lista-actividades'),
+        toggleViewBtn: document.getElementById('toggleView'),
+        carouselContainer: document.getElementById('carouselContainer'),
+        progressContainer: document.getElementById('progressContainer'),
+        toggleVencidasBtn: document.getElementById('toggleVencidas'),
+        verHorariosBtn: document.getElementById('verHorarios'),
+        verExamenesBtn: document.getElementById('verExamenes')
+      };
+
+      let mostrarVencidas = false;
+      let actividadesData = [];
+      let horariosData = [];
+      let examenesData = [];
+
+      
+      fetch(url)
+        .then(res => res.text())
+        .then(data => {
+          try {
+            const jsonData = JSON.parse(data.substr(47).slice(0, -2));
+            actividadesData = jsonData.table.rows;
+            
+            cargarHorarios(sheetID, gidHorarios).then(data => {
+              horariosData = data;
+            });
+
+            cargarExamenes(sheetID, gidExamenes).then(data => {
+              examenesData = data;
+            });
+
+            filtrarYMostrarActividades();
+            inicializarCarrusel();
+            elementos.progressContainer.classList.remove('d-none');
+            updateProgress(0, actividadesData.length);
+
+          } catch (error) {
+            console.error("Error al procesar datos:", error);
+            showError();
+          }
+        })
+        .catch(error => {
+          console.error("Error al cargar datos:", error);
+          showError();
+        });
+      
+      elementos.toggleViewBtn.addEventListener('click', toggleVista);
+      elementos.toggleVencidasBtn.addEventListener('click', toggleActividadesVencidas);
+      elementos.verHorariosBtn.addEventListener('click', mostrarHorariosModal);
+      elementos.verExamenesBtn.addEventListener('click', mostrarExamenesModal);
+
+      function cargarHorarios(sheetID, gid) {
+        const horariosUrl = `https://docs.google.com/spreadsheets/d/${sheetID}/gviz/tq?tqx=out:json&gid=${gid}`;
+        
+        
+        return fetch(horariosUrl)
+          .then(res => {
+            if (!res.ok) throw new Error(`Error HTTP: ${res.status}`);
+            return res.text();
+          })
+          .then(text => {
+            try {
+              const json = JSON.parse(text.substr(47).slice(0, -2));
+              return json.table.rows.map(row => {
+                const c = row.c;
+                return {
+                  dia: c[0]?.v || "",
+                  hora: c[1]?.v || "",
+                  materia: c[2]?.v || "",
+                  aula: c[3]?.v ? (esEnlace(c[3].v) ? `<a href="${formatearEnlace(c[3].v)}" target="_blank">Enlace a la clase</a>` : c[3].v) : ""
+                };
+              });
+            } catch (e) {
+              console.error("Error al parsear horarios:", e);
+              return [];
+            }
+          })
+          .catch(error => {
+            console.error("Error al cargar horarios:", error);
+            return [];
+          });
+      }
+
+     function cargarExamenes(sheetID, gid) {
+  const examenesUrl = `https://docs.google.com/spreadsheets/d/${sheetID}/gviz/tq?tqx=out:json&gid=${gid}`;
+  return fetch(examenesUrl)
+    .then(res => {
+      if (!res.ok) throw new Error(`Error HTTP: ${res.status}`);
+      return res.text();
+    })
+    .then(text => {
+      try {
+        const json = JSON.parse(text.substr(47).slice(0, -2));
+        return json.table.rows.map(row => {
+          const c = row.c;
+          return {
+            dia: formatFecha(c[0]), 
+            hora: c[1]?.v || "",
+            materia: c[2]?.v || "",
+            aula: c[3]?.v || ""
+          };
+        });
+      } catch (e) {
+        console.error("Error al parsear examenes:", e);
+        return [];
+      }
+    })
+    .catch(error => {
+      console.error("Error al cargar examenes:", error);
+      return [];
+    });
+}
+      function esEnlace(texto) {
+        return texto.includes('http://') || texto.includes('https://');
+      }
+
+      function formatearEnlace(texto) {
+        if (!texto.startsWith('http')) {
+          return 'https://' + texto;
+        }
+        return texto;
+      }
+
+      function filtrarYMostrarActividades() {
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        
+        const filteredData = actividadesData.filter(row => {
+          if (mostrarVencidas) return true;
+          
+          const c = row.c;
+          const fechaCierre = formatFecha(c[3]);
+          if (!fechaCierre || fechaCierre === "No especificada") return true;
+          
+          const partes = fechaCierre.split("/");
+          if (partes.length === 3) {
+            const cierreDate = new Date(`${partes[2]}-${partes[1]}-${partes[0]}`);
+            cierreDate.setHours(0, 0, 0, 0);
+            const diffTime = today - cierreDate;
+            const diffDays = diffTime / (1000 * 60 * 60 * 24);
+            return diffDays <= 1;
+          }
+          return true;
+        });
+
+        elementos.carouselInner.innerHTML = '';
+        elementos.listaContainer.innerHTML = '';
+
+        if (!filteredData || filteredData.length === 0) {
+          showNoActivities();
+          return;
+        }
+
+        filteredData.forEach((row, index) => {
+          const c = row.c;
+          const materia = c[0]?.v || "Sin materia";
+          const actividad = c[1]?.v || "Sin título";
+          const fechaApertura = formatFecha(c[2]);
+          const fechaCierre = formatFecha(c[3]);
+          const descripcion = c[4]?.v || "Sin descripción";
+          const enlace = c[5]?.v || "#";
+
+          let claseMateria = "";
+          if (materia.includes("Emprendimiento")) claseMateria = "emprendimiento";
+          else if (materia.includes("Computacion")) claseMateria = "computacion";
+          else if (materia.includes("Seminario")) claseMateria = "seminario";
+          else if (materia.includes("Sistemas")) claseMateria = "sistemas";
+          else if (materia.includes("Forense")) claseMateria = "forense";
+
+          let vencido = false;
+          if (fechaCierre && fechaCierre !== "No especificada") {
+            const partes = fechaCierre.split("/");
+            if (partes.length === 3) {
+              const cierreDate = new Date(`${partes[2]}-${partes[1]}-${partes[0]}`);
+              if (cierreDate < today) {
+                vencido = true;
+              }
+            }
+          }
+
+          const carouselItem = document.createElement('div');
+          carouselItem.className = `carousel-item ${index === 0 ? 'active' : ''}`;
+          carouselItem.dataset.index = index;
+
+          carouselItem.innerHTML = `
+            <div class="card ${vencido ? 'vencido' : claseMateria}">
+              <div class="card-header">${materia}</div>
+              <div class="card-body">
+                <h5 class="card-title">${actividad}</h5>
+                <p class="card-text"><strong>Apertura:</strong> ${fechaApertura}</p>
+                <p class="card-text"><strong>Cierre:</strong> ${fechaCierre}</p>
+                <div class="descripcion">${descripcion}</div>
+                <span class="ver-mas" onclick="toggleDescripcion(this)">Ver más</span>
+                <div class="mt-3">
+                  <a href="${enlace}" target="_blank" class="btn btn-primary btn-sm">Ver enlace</a>
+                </div>
+              </div>
+            </div>
+          `;
+          
+          elementos.carouselInner.appendChild(carouselItem);
+
+          const listaItem = document.createElement('div');
+          listaItem.className = `lista-item ${vencido ? 'lista-vencido' : claseMateria}`;
+          listaItem.innerHTML = `
+            <div class="lista-header">${materia}</div>
+            <h5>${actividad}</h5>
+            <p><strong>Apertura:</strong> ${fechaApertura}</p>
+            <p><strong>Cierre:</strong> ${fechaCierre}</p>
+            <div class="descripcion">${descripcion}</div>
+            <span class="ver-mas" onclick="toggleDescripcion(this)">Ver más</span>
+            <div class="mt-3">
+              <a href="${enlace}" target="_blank" class="btn btn-primary btn-sm">Ver enlace</a>
+            </div>
+          `;
+          
+          elementos.listaContainer.appendChild(listaItem);
+        });
+
+        if (document.querySelectorAll('.carousel-item').length > 0) {
+          const carousel = bootstrap.Carousel.getInstance(document.getElementById('actividadesCarousel')) || 
+            new bootstrap.Carousel(document.getElementById('actividadesCarousel'), {
+              interval: false
+            });
+          carousel.to(0);
+          setupCarouselControls();
+          elementos.progressContainer.classList.remove('d-none');
+          updateProgress(0, filteredData.length);
+        }
+      }
+
+      function inicializarCarrusel() {
+        const carousel = new bootstrap.Carousel(document.getElementById('actividadesCarousel'), {
+          interval: false
+        });
+
+        document.getElementById('actividadesCarousel').addEventListener('slid.bs.carousel', function() {
+          const activeIndex = document.querySelector('.carousel-item.active').dataset.index;
+          updateProgress(parseInt(activeIndex) + 1, actividadesData.length);
+        });
+      }
+
+      function toggleVista() {
+        if (elementos.listaContainer.classList.contains('d-none')) {
+          elementos.carouselContainer.classList.add('d-none');
+          elementos.listaContainer.classList.remove('d-none');
+          elementos.progressContainer.classList.add('d-none');
+          this.textContent = 'Ver como Carrusel';
+        } else {
+          elementos.carouselContainer.classList.remove('d-none');
+          elementos.listaContainer.classList.add('d-none');
+          elementos.progressContainer.classList.remove('d-none');
+          this.textContent = 'Ver como Lista';
+        }
+      }
+
+      function toggleActividadesVencidas() {
+        mostrarVencidas = !mostrarVencidas;
+        this.textContent = mostrarVencidas ? 'Ocultar vencidas' : 'Mostrar vencidas';
+        filtrarYMostrarActividades();
+      }
+
+      function mostrarHorariosModal() {
+        if (horariosData.length === 0) {
+          alert("Los horarios no se han cargado todavía. Intenta nuevamente en unos momentos.");
+          return;
+        }
+        
+        const horariosPorDia = {};
+        horariosData.forEach(horario => {
+          if (!horariosPorDia[horario.dia]) {
+            horariosPorDia[horario.dia] = [];
+          }
+          horariosPorDia[horario.dia].push(horario);
+        });
+
+        let filasHTML = '';
+        Object.entries(horariosPorDia).forEach(([dia, clases]) => {
+          filasHTML += `
+            <tr>
+              <td rowspan="${clases.length}" class="dia-combinado ${esClaseActual(dia, clases[0].hora) ? 'clase-actual' : ''}">
+                ${dia}
+              </td>
+              <td class="${esClaseActual(dia, clases[0].hora) ? 'clase-actual' : ''}">
+                ${clases[0].hora}
+              </td>
+              <td class="${esClaseActual(dia, clases[0].hora) ? 'clase-actual' : ''}">
+                ${clases[0].materia}
+              </td>
+              <td class="${esClaseActual(dia, clases[0].hora) ? 'clase-actual' : ''}">
+                ${clases[0].aula}
+              </td>
+            </tr>
+          `;
+
+          for (let i = 1; i < clases.length; i++) {
+            filasHTML += `
+              <tr class="${esClaseActual(dia, clases[i].hora) ? 'clase-actual' : ''}">
+                <td>${clases[i].hora}</td>
+                <td>${clases[i].materia}</td>
+                <td>${clases[i].aula}</td>
+              </tr>
+            `;
+          }
+        });
+
+        const modalHTML = `
+          <div class="modal fade" id="horariosModal" tabindex="-1" aria-labelledby="horariosModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-lg">
+              <div class="modal-content">
+                <div class="modal-header">
+                  <h5 class="modal-title" id="horariosModalLabel">Horarios de Clase</h5>
+                  <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body modal-horarios">
+                  <div class="table-responsive">
+                    <table class="table table-striped">
+                      <thead>
+                        <tr>
+                          <th>Día</th>
+                          <th>Hora</th>
+                          <th>Materia</th>
+                          <th>Aula</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${filasHTML}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <div class="modal-footer">
+                  <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+
+        if (!document.getElementById('horariosModal')) {
+          document.body.insertAdjacentHTML('beforeend', modalHTML);
+        }
+
+        const modal = new bootstrap.Modal(document.getElementById('horariosModal'));
+        modal.show();
+      }
+
+      function mostrarExamenesModal() {
+        if (examenesData.length === 0) {
+          alert("Los horarios de examen no se han cargado todavía. Intenta nuevamente en unos momentos.");
+          return;
+        }
+
+        let filasHTML = '';
+        examenesData.forEach(examen => {
+          
+          let fechaFormateada = examen.dia;
+          if (typeof examen.dia === 'object' && examen.dia !== null) {
+            fechaFormateada = formatFecha(examen.dia);
+          }
+          filasHTML += `
+            <tr>
+              <td>${fechaFormateada || ''}</td>
+              <td>${examen.hora || ''}</td>
+              <td>${examen.materia || ''}</td>
+              <td>${examen.aula || ''}</td>
+            </tr>
+          `;
+        });
+
+        const modalHTML = `
+          <div class="modal fade" id="examenesModal" tabindex="-1" aria-labelledby="examenesModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-lg">
+              <div class="modal-content">
+                <div class="modal-header">
+                  <h5 class="modal-title" id="examenesModalLabel">Horarios de Examen</h5>
+                  <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body modal-horarios">
+                  <div class="table-responsive">
+                    <table class="table table-striped">
+                      <thead>
+                        <tr>
+                          <th>Día</th>
+                          <th>Hora</th>
+                          <th>Materia</th>
+                          <th>Aula</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${filasHTML}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <div class="modal-footer">
+                  <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+
+        if (!document.getElementById('examenesModal')) {
+          document.body.insertAdjacentHTML('beforeend', modalHTML);
+        }
+
+        const modal = new bootstrap.Modal(document.getElementById('examenesModal'));
+        modal.show();
+      }
+
+      function esClaseActual(dia, rangoHoras) {
+        const diasSemana = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+        const hoy = diasSemana[new Date().getDay()];
+        
+        if (hoy !== dia) return false;
+        
+        const [horaInicio, horaFin] = rangoHoras.split(' - ').map(h => {
+          const [hh, mm] = h.split(':').map(Number);
+          return hh * 60 + mm;
+        });
+        
+        const ahora = new Date();
+        const minutosActuales = ahora.getHours() * 60 + ahora.getMinutes();
+        
+        return minutosActuales >= horaInicio && minutosActuales <= horaFin;
+      }
+
+      function formatFecha(cell) {
+        if (!cell) return "No especificada";
+        let valor = cell;
+        if (typeof cell === 'object' && cell !== null) {
+          valor = cell.v;
+        }
+        if (typeof valor === 'string') {
+          const match = valor.match(/Date\((\d+),(\d+),(\d+)\)/);
+          if (match) {
+            const anio = parseInt(match[1]);
+            const mes = parseInt(match[2]) + 1;
+            const dia = parseInt(match[3]);
+            return `${dia.toString().padStart(2, '0')}/${mes.toString().padStart(2, '0')}/${anio}`;
+          }
+          return valor;
+        }
+        return "No especificada";
+      }
+
+      function setupCarouselControls() {
+        const prevButton = document.querySelector('.carousel-control-prev');
+        const nextButton = document.querySelector('.carousel-control-next');
+        const carousel = bootstrap.Carousel.getInstance(document.getElementById('actividadesCarousel'));
+        const totalItems = document.querySelectorAll('.carousel-item').length;
+
+        prevButton.style.opacity = '0.5';
+        prevButton.style.pointerEvents = 'none';
+
+        document.getElementById('actividadesCarousel').addEventListener('slid.bs.carousel', function() {
+          const activeIndex = parseInt(document.querySelector('.carousel-item.active').dataset.index);
+
+          if (activeIndex === 0) {
+            prevButton.style.opacity = '0.5';
+            prevButton.style.pointerEvents = 'none';
+          } else {
+            prevButton.style.opacity = '1';
+            prevButton.style.pointerEvents = 'auto';
+          }
+
+          if (activeIndex === totalItems - 1) {
+            nextButton.innerHTML = '<span>Reiniciar</span>';
+            nextButton.onclick = function() {
+              carousel.to(0);
+            };
+          } else {
+            nextButton.innerHTML = '<span class="carousel-control-next-icon" aria-hidden="true"></span><span class="visually-hidden">Siguiente</span>';
+            nextButton.onclick = null;
+          }
+        });
+      }
+
+      function updateProgress(current, total) {
+        document.getElementById('progressBar').style.width = `${(current / total) * 100}%`;
+        document.getElementById('progressText').textContent = `${current} de ${total} actividades`;
+      }
+
+      function showNoActivities() {
+        elementos.carouselInner.innerHTML = `
+          <div class="carousel-item active">
+            <div class="card">
+              <div class="card-body text-center">
+                <p>No hay actividades pendientes</p>
+              </div>
+            </div>
+          </div>
+        `;
+        
+        elementos.listaContainer.innerHTML = `
+          <div class="alert alert-info text-center">
+            No hay actividades pendientes
+          </div>
+        `;
+        
+        elementos.toggleViewBtn.disabled = true;
+        elementos.progressContainer.classList.add('d-none');
+      }
+
+      function showError() {
+        elementos.carouselInner.innerHTML = `
+          <div class="carousel-item active">
+            <div class="card">
+              <div class="card-body text-center text-danger">
+                <p>Error al cargar las actividades</p>
+                <p>Intenta recargar la página</p>
+              </div>
+            </div>
+          </div>
+        `;
+        
+        elementos.listaContainer.innerHTML = `
+          <div class="alert alert-danger text-center">
+            Error al cargar las actividades. Intenta recargar la página.
+          </div>
+        `;
+        
+        elementos.toggleViewBtn.disabled = true;
+        elementos.progressContainer.classList.add('d-none');
+      }
+    });
+
+    function toggleDescripcion(element) {
+      const descripcion = element.previousElementSibling;
+      descripcion.classList.toggle('expandido');
+      element.textContent = descripcion.classList.contains('expandido') ? "Ver menos" : "Ver más";
+    }
+  </script>
+</body>
+</html>
